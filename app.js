@@ -71,9 +71,10 @@
   });
   const ALL_ITEMS = [...CARDS.values()].filter((c) => c.kind === 'item');
   const ALL_DIALOGUES = [...CARDS.values()].filter((c) => c.kind === 'dialogue');
+  const PLAN = window.SK_PLAN || { site: '', months: [] };
 
   // ---------- state ----------
-  function defaultState() { return { v: 1, cards: {}, xp: 0, days: {}, lessons: 0, settings: { goal: 30, autoplay: true, theme: 'auto' } }; }
+  function defaultState() { return { v: 1, cards: {}, xp: 0, days: {}, lessons: 0, siteDone: {}, daily: {}, settings: { goal: 30, autoplay: true, theme: 'auto', partner: '' } }; }
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -87,6 +88,7 @@
   let unitView = null;     // unit id when viewing a unit page
   let wordsFilter = { q: '', unit: '' };
   let booted = false;
+  let planOpen = null;     // which plan months are expanded
   function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ } }
 
   function applyTheme() {
@@ -144,6 +146,7 @@
       speechSynthesis.speak(u);
     } catch (e) { /* ignore */ }
   }
+  const slowBtn = (text, cls) => (canSpeak() ? `<button class="speak slow ${cls || ''}" data-act="speak-slow" data-text="${esc(text)}" aria-label="Listen slowly">🐢</button>` : '');
   const speakBtn = (text, cls) => (canSpeak() ? `<button class="speak ${cls || ''}" data-act="speak" data-text="${esc(text)}" aria-label="Listen">🔊</button>` : '');
 
   // ---------- answer checking ----------
@@ -219,7 +222,7 @@
     let type = entry.type || pickType(card, entry.easy);
     if (type === 'listen' && !canSpeak()) type = 'mc_sk_en';
     if (type === 'tiles' && !tileable(card)) type = 'type';
-    const q = { entry, card, type, fb: null, picked: null };
+    const q = { entry, card, type, fb: null, picked: null, hideText: !!entry.hide };
     if (type === 'mc_sk_en' || type === 'listen') { q.answer = card.en; q.options = shuffle([card.en].concat(distractors(card, 'en', 3))); }
     if (type === 'mc_en_sk') { q.answer = card.sk; q.options = shuffle([card.sk].concat(distractors(card, 'sk', 3))); }
     if (type === 'g_mc') { q.answer = card.sk; q.options = shuffle([card.sk].concat(gramDistractors(card, 3))); }
@@ -261,7 +264,7 @@
 
   function startSession(title, queue, opts) {
     if (!queue.length) { toast('Nothing to practice here yet.'); return; }
-    session = { title, queue, i: 0, graded: new Set(), right: 0, total: 0, mistakes: [], unitId: opts && opts.unitId, note: opts && opts.note, done: false };
+    session = { title, queue, i: 0, graded: new Set(), right: 0, total: 0, mistakes: [], unitId: opts && opts.unitId, note: opts && opts.note, daily: opts && opts.daily, done: false };
     session.cur = prepare(queue[0]);
     render();
     autoSpeak();
@@ -286,6 +289,81 @@
       .sort((a, b) => (state.cards[b].wrong - state.cards[b].right) - (state.cards[a].wrong - state.cards[a].right)).slice(0, LESSON_QUIZZES);
     if (!keys.length) { toast('No mistakes yet — nice!'); return; }
     startSession('Tricky words', shuffle(keys).map((k) => ({ key: k })));
+  }
+
+  // ---------- 6-month plan & today ----------
+  const DAY_KIND = ['fun', 'learn', 'listen', 'learn', 'listen', 'learn', 'fun']; // Sun..Sat
+  const KIND_LABEL = { learn: '📘 Lesson', listen: '🎧 Listening', fun: '🎉 Culture & fun' };
+  const siteUrl = (it) => PLAN.site + it[3];
+  const partner = () => (state.settings.partner || '').trim();
+  const withPartner = (txt) => String(txt).replace(/\{partner\}/g, partner() || 'your partner');
+  const monthName = (m) => { const [y, mo] = m.id.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }); };
+  function currentMonth() {
+    const ms = PLAN.months; if (!ms.length) return null;
+    const id = todayStr().slice(0, 7);
+    return ms.find((m) => m.id === id) || (id < ms[0].id ? ms[0] : ms[ms.length - 1]);
+  }
+  function findItem(id) {
+    for (const m of PLAN.months) { const it = m.items.find((x) => String(x[3]) === String(id)); if (it) return { item: it, month: m }; }
+    return null;
+  }
+  function todaySiteItem() {
+    const t = todayStr();
+    const doneId = Object.keys(state.siteDone).find((id) => state.siteDone[id] === t);
+    if (doneId) { const f = findItem(doneId); if (f) return Object.assign(f, { done: true }); }
+    const ms = PLAN.months, cm = currentMonth(); if (!cm) return null;
+    const kind = DAY_KIND[new Date().getDay()];
+    for (let i = ms.indexOf(cm); i < ms.length; i++) {
+      const undone = ms[i].items.filter((it) => !state.siteDone[it[3]]);
+      if (undone.length) return { item: undone.find((it) => it[0] === kind) || undone[0], month: ms[i], done: false };
+    }
+    return null;
+  }
+  const daily = () => state.daily[todayStr()] || {};
+  function markDaily(step) { const t = todayStr(); state.daily[t] = Object.assign({}, state.daily[t], { [step]: true }); }
+  function dinnerQuestions(m) {
+    if (!m || !m.dinner || !m.dinner.length) return [];
+    const n = Math.floor(startOfToday() / DAY), out = [];
+    for (let i = 0; i < Math.min(3, m.dinner.length); i++) out.push(m.dinner[(n * 3 + i) % m.dinner.length]);
+    return out;
+  }
+  function startTodayReview() {
+    const m = currentMonth();
+    const due = dueKeys().sort((a, b) => state.cards[a].due - state.cards[b].due).slice(0, 10);
+    const pref = UNITS.filter((u) => m && (m.units || []).includes(u.id));
+    const order = pref.concat(UNITS.filter((u) => !pref.includes(u)));
+    const nu = order.find((u) => u.keys.some((k) => CARDS.get(k).kind === 'item' && !state.cards[k]));
+    const fresh = nu ? nu.keys.map((k) => CARDS.get(k)).filter((c) => c.kind === 'item' && !state.cards[c.key]).slice(0, 3) : [];
+    const q = [];
+    fresh.forEach((c) => { q.push({ key: c.key, type: 'intro' }); q.push({ key: c.key, type: 'mc_sk_en' }); });
+    shuffle(due).forEach((k) => q.push({ key: k }));
+    if (!due.length) {
+      Object.keys(state.cards).filter((k) => CARDS.has(k) && !fresh.some((c) => c.key === k))
+        .sort((a, b) => priority(a) - priority(b)).slice(0, 6).forEach((k) => q.push({ key: k }));
+    }
+    startSession('Today: review', q, { daily: 'review', note: fresh.length ? `${fresh.length} new from “${nu.title}”, then your reviews.` : '' });
+  }
+  function startSpeak() {
+    const m = currentMonth(), mu = (m && m.units) || [];
+    const known = (c) => !!state.cards[c.key] || mu.includes(c.unit.id);
+    const phrase = (c) => c.isPhrase && !/…/.test(c.sk);
+    let dias = shuffle(ALL_DIALOGUES.filter(known));
+    if (dias.length < 3) dias = dias.concat(shuffle(ALL_DIALOGUES.filter((c) => !known(c))));
+    let phr = shuffle(ALL_ITEMS.filter((c) => phrase(c) && known(c)));
+    if (phr.length < 3) phr = phr.concat(shuffle(ALL_ITEMS.filter((c) => phrase(c) && !known(c))));
+    const q = dias.slice(0, 3).concat(phr.slice(0, 3)).map((c) => ({ key: c.key, type: 'speak' }));
+    startSession('Speak out loud', shuffle(q), { daily: 'speak', note: 'Say every answer OUT LOUD before you tap “Show answer”. Whisper if you must — but say it!' });
+  }
+  function startListening() {
+    if (!canSpeak()) { toast('Listening needs a Slovak voice on this device — see the Me tab.'); return; }
+    let picks = shuffle(Object.keys(state.cards).map((k) => CARDS.get(k)).filter((c) => c && c.kind !== 'grammar')).slice(0, 10);
+    if (picks.length < 6) picks = picks.concat(shuffle(ALL_ITEMS.filter((c) => c.unit === UNITS[0] && !picks.includes(c))).slice(0, 10 - picks.length));
+    startSession('Listening', picks.map((c) => (c.kind === 'dialogue' ? { key: c.key, type: 'anna', hide: true } : { key: c.key, type: 'listen' })),
+      { note: 'Listen first — the text appears after you answer. Tap 🐢 to hear it slowly.' });
+  }
+  function reveal() {
+    const q = session.cur; q.revealed = true; render();
+    if (state.settings.autoplay) setTimeout(() => speak(q.card.kind === 'dialogue' ? q.card.answers[0] : q.card.sk), 150);
   }
 
   function answer(result) {
@@ -319,13 +397,14 @@
   function autoSpeak() {
     if (!session || session.done || !state.settings.autoplay) return;
     const q = session.cur; if (!q || !q.card) return;
-    if (['intro', 'mc_sk_en', 'listen', 'anna'].includes(q.type)) setTimeout(() => speak(q.card.sk), 200);
+    if (['intro', 'mc_sk_en', 'listen', 'anna'].includes(q.type) || (q.type === 'speak' && q.card.kind === 'dialogue')) setTimeout(() => speak(q.card.sk), 200);
   }
   function finish() {
     const before = state.days[todayStr()] || 0;
     session.xp = session.right * XP_RIGHT + XP_DONE;
     addXp(session.xp);
     state.lessons++;
+    if (session.daily) markDaily(session.daily);
     session.goalHit = before < state.settings.goal && before + session.xp >= state.settings.goal;
     session.done = true;
     save();
@@ -343,6 +422,7 @@
     const due = dueKeys().length;
     let body = '';
     if (view === 'learn') body = unitView ? renderUnit(UNITS.find((u) => u.id === unitView)) : renderLearn(due);
+    if (view === 'plan') body = renderPlan();
     if (view === 'grammar') body = renderGrammar();
     if (view === 'words') body = renderWords();
     if (view === 'me') body = renderMe(due);
@@ -353,24 +433,18 @@
       </header>
       <main class="main">${body}</main>
       <nav class="tabbar"><div class="tabbar-inner">
-        ${tab('learn', '🏠', 'Learn')}${tab('grammar', '📘', 'Grammar')}${tab('words', '🔤', 'Words')}${tab('me', '👤', 'Me')}
+        ${tab('learn', '🏠', 'Learn')}${tab('plan', '🗓️', 'Plan')}${tab('grammar', '📘', 'Grammar')}${tab('words', '🔤', 'Words')}${tab('me', '👤', 'Me')}
       </div></nav>`;
   }
   const tab = (id, ico, label) => `<button class="tab ${view === id ? 'active' : ''}" data-act="tab" data-tab="${id}"><span class="ico">${ico}</span>${label}</button>`;
 
   function renderLearn(due) {
-    const t = state.days[todayStr()] || 0, goal = state.settings.goal;
     const nextUnit = UNITS.find((u) => u.keys.some((k) => !state.cards[k]));
-    const started = Object.keys(state.cards).length > 0;
-    return `
-      <section class="card hero">
-        <div class="row between"><b>Today</b><span class="muted small">${Math.min(t, goal)} / ${goal} XP</span></div>
-        <div class="goal"><div style="width:${Math.min(100, (t / goal) * 100)}%"></div></div>
-        ${started
-          ? `<button class="btn block" data-act="review">🔁 Review before Anna's class${due ? ` · ${due} due` : ''}</button>`
-          : `<button class="btn block" data-act="unit-start" data-unit="${UNITS[0].id}">▶ Start with Unit 1</button>`}
-        <button class="btn block ghost" data-act="anna">🗣️ Anna asks — practice her questions</button>
-      </section>
+    return `${renderToday(due)}
+      <div class="stack" style="margin-top:12px">
+        <button class="btn block ghost" data-act="review">🔁 Review before Anna's class${due ? ` · ${due} due` : ''}</button>
+        <div class="row"><button class="btn ghost" style="flex:1" data-act="anna">🗣️ Anna asks</button><button class="btn ghost" style="flex:1" data-act="listening">🎧 Listening</button></div>
+      </div>
       <h2>Units</h2>
       <div class="units">
         ${UNITS.map((u) => {
@@ -384,6 +458,52 @@
         }).join('')}
       </div>
       <p class="muted small" style="text-align:center;margin-top:20px">Lessons with Anna up to ${esc(niceDate(META.lastImported || todayStr()))}</p>`;
+  }
+
+  function renderToday(due) {
+    const t = state.days[todayStr()] || 0, goal = state.settings.goal;
+    const d = daily(), site = todaySiteItem(), m = currentMonth();
+    const steps = [d.review, d.site || (site && site.done), d.speak];
+    const doneN = steps.filter(Boolean).length;
+    const step = (n, done, title, sub, action) => `<div class="step ${done ? 'done' : ''}"><span class="stepn">${done ? '✓' : n}</span><div class="stepi"><b>${title}</b><span class="muted small">${sub}</span></div>${action}</div>`;
+    const fq = dinnerQuestions(m);
+    const mDone = m ? m.items.filter((it) => state.siteDone[it[3]]).length : 0;
+    const early = m && todayStr().slice(0, 7) < m.id;
+    return `<section class="card today">
+        <div class="row between"><b>Dnes · today's 20 minutes</b><span class="muted small">${doneN}/3 done</span></div>
+        ${step(1, d.review, '🔁 Review', `${Math.min(due, 10)} due + new words · 5 min`, `<button class="btn small" data-act="today-review">${d.review ? 'Again' : 'Start'}</button>`)}
+        ${site ? step(2, site.done, `${KIND_LABEL[site.item[0]]}: ${esc(site.item[1])}`, `${esc(site.item[2])} · 10 min`,
+          `<div class="stepa"><a class="btn small" href="${esc(siteUrl(site.item))}" target="_blank" rel="noopener">Open ↗</a>${site.done ? '' : `<button class="btn small ghost" data-act="site-done" data-id="${site.item[3]}">Done</button>`}</div>`) : ''}
+        ${step(3, d.speak, '🗣️ Speak out loud', '6 prompts, answered aloud · 5 min', `<button class="btn small" data-act="today-speak">${d.speak ? 'Again' : 'Start'}</button>`)}
+        ${doneN === 3 ? '<div class="note" style="margin-top:10px">Hotovo! 🎉 Today is done. Výborne!</div>' : ''}
+        <div class="goal" style="margin-top:12px"><div style="width:${Math.min(100, (t / goal) * 100)}%"></div></div>
+        <div class="muted small" style="margin-top:4px">${Math.min(t, goal)} / ${goal} XP today</div>
+      </section>
+      ${fq.length ? `<section class="card dinner"><div class="row between"><b>🍽️ Tonight with ${esc(partner() || 'your partner')}</b><span class="muted small">Slovak only · 10 min</span></div>
+        <div class="muted small" style="margin:4px 0 2px">${esc(partner() || 'Your partner')} asks, you answer in Slovak. Stuck? <i>Nerozumiem. Môžeš hovoriť pomalšie?</i></div>
+        ${fq.map((x) => `<div class="word">${speakBtn(x[0], 'sm')}<div class="w"><b>${esc(x[0])}</b><span class="muted small">${esc(x[1])}</span></div></div>`).join('')}</section>` : ''}
+      ${m ? `<button class="card monthcard" data-act="tab" data-tab="plan"><span style="font-size:1.7rem">${m.icon}</span><span class="info">
+        <span class="muted small">${early ? 'Head start · begins ' : ''}${esc(monthName(m))} · month ${PLAN.months.indexOf(m) + 1} of ${PLAN.months.length}</span>
+        <b>${esc(m.title)}</b><span class="muted small">🎯 ${esc(withPartner(m.goal))}</span>
+        <span class="bar"><span style="display:block;height:100%;background:var(--good);width:${Math.round((mDone / m.items.length) * 100)}%"></span></span></span></button>` : ''}`;
+  }
+
+  function renderPlan() {
+    if (!planOpen) { const cm = currentMonth(); planOpen = new Set(cm ? [cm.id] : []); }
+    return `<h2>Your 6-month plan</h2>
+      <p class="muted small">Goal for May: join family conversations in simple Slovak without freezing. Lessons come from
+        <a href="https://www.ff.unipo.sk/slovencina/" target="_blank" rel="noopener">Slovenčina v pohode</a> (Prešov University):
+        Mon/Wed/Fri lesson · Tue/Thu listening · weekend culture &amp; fun. Tap the box when you've done one.</p>
+      <div class="stack">${PLAN.months.map((m) => {
+        const done = m.items.filter((it) => state.siteDone[it[3]]).length;
+        return `<details class="card" data-month="${m.id}" ${planOpen.has(m.id) ? 'open' : ''}><summary><span>${m.icon} ${esc(monthName(m))} — ${esc(m.title)} <span class="muted small">${done}/${m.items.length}</span></span></summary><div class="gbody">
+          <div class="note">🎯 ${esc(withPartner(m.goal))}</div>
+          ${m.items.map((it) => `<div class="planitem ${state.siteDone[it[3]] ? 'done' : ''}"><button class="check" data-act="site-toggle" data-id="${it[3]}" aria-label="Mark as done">${state.siteDone[it[3]] ? '✓' : ''}</button>
+            <a href="${esc(siteUrl(it))}" target="_blank" rel="noopener"><b>${esc(it[1])}</b><span class="muted small">${KIND_LABEL[it[0]]} · ${esc(it[2])}</span></a></div>`).join('')}
+          <h3 style="margin:14px 0 4px">🍽️ Dinner questions for ${esc(partner() || 'your partner')}</h3>
+          ${m.dinner.map((x) => `<div class="word">${speakBtn(x[0], 'sm')}<div class="w"><b>${esc(x[0])}</b><span class="muted small">${esc(x[1])}</span></div></div>`).join('')}
+        </div></details>`;
+      }).join('')}</div>`;
   }
 
   function renderUnit(u) {
@@ -461,6 +581,7 @@
       <section class="card stack">
         <label class="toggle"><span>Daily goal</span>
           <select class="search" style="width:auto" id="sgoal">${[10, 20, 30, 50, 80].map((g) => `<option ${s.goal === g ? 'selected' : ''} value="${g}">${g} XP</option>`).join('')}</select></label>
+        <label class="toggle"><span>Dinner partner's name</span><input class="search" style="width:9em" id="spartner" maxlength="24" placeholder="e.g. Peter" value="${esc(s.partner || '')}" autocomplete="off"></label>
         <label class="toggle"><span>Play Slovak audio automatically</span><input type="checkbox" id="sauto" ${s.autoplay ? 'checked' : ''}></label>
         <label class="toggle"><span>Theme</span>
           <select class="search" style="width:auto" id="stheme">${['auto', 'light', 'dark'].map((t) => `<option ${s.theme === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -509,7 +630,7 @@
         break;
       case 'listen':
         label = 'What do you hear?';
-        body = `${speakBtn(c.sk, 'big')}${fb ? `<div class="prompt" style="justify-content:center">${esc(c.sk)}</div>` : `<button class="linkbtn small" data-act="cant-listen" style="align-self:center">Can't listen now</button>`}${opts(q.options)}`;
+        body = `<div class="row" style="justify-content:center;align-items:center">${speakBtn(c.sk, 'big')}${slowBtn(c.sk)}</div>${fb ? `<div class="prompt" style="justify-content:center">${esc(c.sk)}</div>` : `<button class="linkbtn small" data-act="cant-listen" style="align-self:center">Can't listen now</button>`}${opts(q.options)}`;
         break;
       case 'mc_en_sk':
         label = 'How do you say this in Slovak?';
@@ -535,12 +656,27 @@
           <div class="prompt">${esc(c.label)} → <span style="color:var(--primary)">${fb ? esc(c.sk) : '___'}</span></div>
           ${q.type === 'g_mc' ? opts(q.options) : `<input class="answer-input" id="ans" autocomplete="off" autocapitalize="off" spellcheck="false" lang="sk" placeholder="Type the form…" ${fb ? 'disabled' : ''} value="${esc(q.typed || '')}">${fb ? '' : keyboard}`}`;
         break;
-      case 'anna':
-        tag = 'Anna asks';
-        label = 'Pick a good answer';
-        body = `<div class="anna"><div class="avatar">A</div><div class="stack" style="gap:6px"><div class="bubble">${esc(c.sk)}</div>
-            <div class="row">${speakBtn(c.sk, 'sm')}${q.showEn || fb ? `<span class="muted">${esc(c.en)}</span>` : `<button class="linkbtn small" data-act="show-en">Show translation</button>`}</div></div></div>
+      case 'anna': {
+        const hidden = q.hideText && !fb;
+        tag = q.hideText ? 'Listening' : 'Anna asks';
+        label = hidden ? 'Listen to Anna — pick a good answer' : 'Pick a good answer';
+        body = `<div class="anna"><div class="avatar">A</div><div class="stack" style="gap:6px"><div class="bubble">${hidden ? '🎧 …' : esc(c.sk)}</div>
+            <div class="row">${speakBtn(c.sk, 'sm')}${hidden ? slowBtn(c.sk, 'sm') : (q.showEn || fb ? `<span class="muted">${esc(c.en)}</span>` : `<button class="linkbtn small" data-act="show-en">Show translation</button>`)}</div></div></div>
           ${opts(q.options)}`;
+        break;
+      }
+      case 'speak':
+        tag = 'Speak out loud';
+        if (c.kind === 'dialogue') {
+          label = 'Answer Anna out loud — a full sentence';
+          body = `<div class="anna"><div class="avatar">A</div><div class="stack" style="gap:6px"><div class="bubble">${esc(c.sk)}</div>
+            <div class="row">${speakBtn(c.sk, 'sm')}${slowBtn(c.sk, 'sm')}<span class="muted">${esc(c.en)}</span></div></div></div>
+            ${q.revealed ? `<div class="card stack"><b class="small muted">Example answers</b>${c.answers.map((a) => `<div class="row">${speakBtn(a, 'sm')}<span>${esc(a)}</span></div>`).join('')}</div>` : '<div class="note">🗣️ Answer out loud first, then check.</div>'}`;
+        } else {
+          label = 'Say it in Slovak — out loud';
+          body = `<div class="prompt">${esc(c.en)}</div>
+            ${q.revealed ? `<div class="card flash">${speakBtn(c.sk)}<div class="sk">${esc(c.sk)}</div>${c.skAlts.length > 1 ? `<div class="muted small">also: ${esc(c.skAlts.slice(1).join(', '))}</div>` : ''}</div>` : '<div class="note">🗣️ Say it out loud first, then check.</div>'}`;
+        }
         break;
     }
 
@@ -548,6 +684,10 @@
     let footer = '';
     if (q.type === 'intro' || q.type === 'table') {
       footer = `<div class="footer"><button class="btn block" data-act="next" id="mainbtn">Got it</button></div>`;
+    } else if (q.type === 'speak') {
+      footer = q.revealed
+        ? `<div class="footer"><div class="fb-title">Did you say it?</div><div class="row"><button class="btn bad" style="flex:1" data-act="self" data-ok="0">Not yet</button><button class="btn good" style="flex:1" data-act="self" data-ok="1" id="mainbtn">✓ Yes</button></div></div>`
+        : `<div class="footer"><button class="btn block" data-act="reveal" id="mainbtn">Show answer</button></div>`;
     } else if (!fb) {
       const needsCheck = q.type === 'type' || q.type === 'g_type' || q.type === 'tiles';
       footer = needsCheck ? `<div class="footer"><button class="btn block" data-act="check" id="mainbtn">Check</button></div>` : `<div class="footer"><button class="btn block ghost" data-act="skip">I don't know</button></div>`;
@@ -627,6 +767,10 @@
       if (q.type === 'intro') { markSeen(q.card.key); save(); }
       return next();
     }
+    if (q.type === 'speak') {
+      if (!q.revealed) return reveal();
+      answer({ ok: true, level: 'exact', answer: q.card.sk }); return next();
+    }
     if (q.fb) return next();
     doCheck();
   }
@@ -642,6 +786,16 @@
       case 'back': unitView = null; render(); break;
       case 'unit-start': { const u = UNITS.find((x) => x.id === t.dataset.unit); session = null; if (u) startUnit(u); break; }
       case 'review': startReview(); break;
+      case 'today-review': startTodayReview(); break;
+      case 'today-speak': startSpeak(); break;
+      case 'listening': startListening(); break;
+      case 'reveal': reveal(); break;
+      case 'self': answer({ ok: t.dataset.ok === '1', level: t.dataset.ok === '1' ? 'exact' : 'wrong', answer: q.card.sk }); next(); break;
+      case 'speak-slow': speak(t.dataset.text, 0.6); break;
+      case 'site-done': state.siteDone[t.dataset.id] = todayStr(); markDaily('site'); addXp(5); save(); render(); toast('Výborne! +5 XP'); break;
+      case 'site-toggle':
+        if (state.siteDone[t.dataset.id]) delete state.siteDone[t.dataset.id]; else state.siteDone[t.dataset.id] = todayStr();
+        save(); render(); break;
       case 'anna': startAnna(); break;
       case 'weak': startWeak(); break;
       case 'speak': speak(t.dataset.text); break;
@@ -670,6 +824,10 @@
     }
   });
 
+  $app.addEventListener('toggle', (e) => {
+    const id = e.target.dataset && e.target.dataset.month;
+    if (id && planOpen) { if (e.target.open) planOpen.add(id); else planOpen.delete(id); }
+  }, true);
   $app.addEventListener('input', (e) => {
     if (e.target.id === 'wsearch') {
       wordsFilter.q = e.target.value;
@@ -684,6 +842,7 @@
     if (id === 'wunit') { wordsFilter.unit = e.target.value; render(); }
     if (id === 'sgoal') { state.settings.goal = Number(e.target.value); save(); }
     if (id === 'sauto') { state.settings.autoplay = e.target.checked; save(); }
+    if (id === 'spartner') { state.settings.partner = e.target.value.trim().slice(0, 24); save(); toast('Saved on this device only.'); }
     if (id === 'stheme') { state.settings.theme = e.target.value; save(); applyTheme(); }
     if (id === 'importfile') importProgress(e.target.files[0]);
   });

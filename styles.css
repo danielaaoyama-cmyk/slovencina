@@ -69,7 +69,7 @@ input { font: inherit; color: inherit; }
   background: var(--surface); border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom);
 }
-.tabbar-inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); }
+.tabbar-inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); }
 .tab {
   background: none; border: 0; padding: 10px 4px 12px; display: flex; flex-direction: column; align-items: center;
   gap: 2px; font-size: .75rem; color: var(--muted); font-weight: 600;
@@ -219,3 +219,23 @@ select.search { appearance: auto; }
 @media (min-width: 600px) {
   .main { padding-left: 0; padding-right: 0; }
 }
+
+/* ---------- Today / plan ---------- */
+a.btn { text-decoration: none; text-align: center; display: inline-block; }
+.today .step { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.stepn { width: 30px; height: 30px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: grid; place-items: center; font-weight: 800; flex: none; }
+.step.done .stepn { background: var(--good); color: #fff; }
+.step.done .stepi { opacity: .6; }
+.stepi { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.stepa { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.dinner, .monthcard { margin-top: 12px; }
+.monthcard { display: flex; gap: 12px; align-items: center; text-align: left; width: 100%; }
+.monthcard .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.monthcard .bar { display: block; }
+.planitem { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.planitem a { flex: 1; min-width: 0; color: inherit; text-decoration: none; display: flex; flex-direction: column; }
+.planitem.done a b { opacity: .55; text-decoration: line-through; }
+.check { width: 28px; height: 28px; border-radius: 8px; border: 2px solid var(--border); background: var(--surface); flex: none; font-weight: 800; color: #fff; padding: 0; }
+.planitem.done .check { background: var(--good); border-color: var(--good); }
+.speak.slow { background: var(--surface-2); color: var(--text); box-shadow: 0 3px 0 var(--border); }
+.speak.slow:not(.sm) { width: 56px; height: 56px; font-size: 1.5rem; border-radius: 16px; margin-left: 10px; }

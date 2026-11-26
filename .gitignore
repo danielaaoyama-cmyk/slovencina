@@ -6,3 +6,6 @@ chat.txt
 
 # Generated printable workbook (rebuild with: node tools/workbook.js)
 workbook/
+
+# Private class notes with personal details
+private/
