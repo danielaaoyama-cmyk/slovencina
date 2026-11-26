@@ -72,6 +72,7 @@
   const ALL_ITEMS = [...CARDS.values()].filter((c) => c.kind === 'item');
   const ALL_DIALOGUES = [...CARDS.values()].filter((c) => c.kind === 'dialogue');
   const PLAN = window.SK_PLAN || { site: '', months: [] };
+  const GUIDES = window.SK_GUIDES || { general: [], glossary: [], lessons: {} };
 
   // ---------- state ----------
   function defaultState() { return { v: 1, cards: {}, xp: 0, days: {}, lessons: 0, siteDone: {}, daily: {}, settings: { goal: 30, autoplay: true, theme: 'auto', partner: '' } }; }
@@ -89,6 +90,7 @@
   let wordsFilter = { q: '', unit: '' };
   let booted = false;
   let planOpen = null;     // which plan months are expanded
+  let guideView = null;    // site page_id whose English guide is open
   function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ } }
 
   function applyTheme() {
@@ -421,11 +423,12 @@
     if (session) { $app.innerHTML = session.done ? renderDone() : renderLesson(); focusInput(); return; }
     const due = dueKeys().length;
     let body = '';
-    if (view === 'learn') body = unitView ? renderUnit(UNITS.find((u) => u.id === unitView)) : renderLearn(due);
-    if (view === 'plan') body = renderPlan();
-    if (view === 'grammar') body = renderGrammar();
-    if (view === 'words') body = renderWords();
-    if (view === 'me') body = renderMe(due);
+    if (guideView) body = renderGuide(guideView);
+    else if (view === 'learn') body = unitView ? renderUnit(UNITS.find((u) => u.id === unitView)) : renderLearn(due);
+    else if (view === 'plan') body = renderPlan();
+    else if (view === 'grammar') body = renderGrammar();
+    else if (view === 'words') body = renderWords();
+    else if (view === 'me') body = renderMe(due);
     $app.innerHTML = `
       <header class="topbar">
         <div class="brand">Slovenčina <span>s Annou</span></div>
@@ -473,7 +476,7 @@
         <div class="row between"><b>Dnes · today's 20 minutes</b><span class="muted small">${doneN}/3 done</span></div>
         ${step(1, d.review, '🔁 Review', `${Math.min(due, 10)} due + new words · 5 min`, `<button class="btn small" data-act="today-review">${d.review ? 'Again' : 'Start'}</button>`)}
         ${site ? step(2, site.done, `${KIND_LABEL[site.item[0]]}: ${esc(site.item[1])}`, `${esc(site.item[2])} · 10 min`,
-          `<div class="stepa"><a class="btn small" href="${esc(siteUrl(site.item))}" target="_blank" rel="noopener">Open ↗</a>${site.done ? '' : `<button class="btn small ghost" data-act="site-done" data-id="${site.item[3]}">Done</button>`}</div>`) : ''}
+          `<div class="stepa"><button class="btn small" data-act="guide" data-id="${site.item[3]}">Guide</button>${site.done ? '' : `<button class="btn small ghost" data-act="site-done" data-id="${site.item[3]}">Done</button>`}</div>`) : ''}
         ${step(3, d.speak, '🗣️ Speak out loud', '6 prompts, answered aloud · 5 min', `<button class="btn small" data-act="today-speak">${d.speak ? 'Again' : 'Start'}</button>`)}
         ${doneN === 3 ? '<div class="note" style="margin-top:10px">Hotovo! 🎉 Today is done. Výborne!</div>' : ''}
         <div class="goal" style="margin-top:12px"><div style="width:${Math.min(100, (t / goal) * 100)}%"></div></div>
@@ -493,17 +496,44 @@
     return `<h2>Your 6-month plan</h2>
       <p class="muted small">Goal for May: join family conversations in simple Slovak without freezing. Lessons come from
         <a href="https://www.ff.unipo.sk/slovencina/" target="_blank" rel="noopener">Slovenčina v pohode</a> (Prešov University):
-        Mon/Wed/Fri lesson · Tue/Thu listening · weekend culture &amp; fun. Tap the box when you've done one.</p>
+        Mon/Wed/Fri lesson · Tue/Thu listening · weekend culture &amp; fun. Tap a lesson for its English guide; tap the box when you've done it.</p>
       <div class="stack">${PLAN.months.map((m) => {
         const done = m.items.filter((it) => state.siteDone[it[3]]).length;
         return `<details class="card" data-month="${m.id}" ${planOpen.has(m.id) ? 'open' : ''}><summary><span>${m.icon} ${esc(monthName(m))} — ${esc(m.title)} <span class="muted small">${done}/${m.items.length}</span></span></summary><div class="gbody">
           <div class="note">🎯 ${esc(withPartner(m.goal))}</div>
           ${m.items.map((it) => `<div class="planitem ${state.siteDone[it[3]] ? 'done' : ''}"><button class="check" data-act="site-toggle" data-id="${it[3]}" aria-label="Mark as done">${state.siteDone[it[3]] ? '✓' : ''}</button>
-            <a href="${esc(siteUrl(it))}" target="_blank" rel="noopener"><b>${esc(it[1])}</b><span class="muted small">${KIND_LABEL[it[0]]} · ${esc(it[2])}</span></a></div>`).join('')}
+            <button class="planlink" data-act="guide" data-id="${it[3]}"><b>${esc(it[1])}</b><span class="muted small">${KIND_LABEL[it[0]]} · ${esc(it[2])}${GUIDES.lessons[it[3]] ? ' · 🇬🇧 guide' : ''}</span></button></div>`).join('')}
           <h3 style="margin:14px 0 4px">🍽️ Dinner questions for ${esc(partner() || 'your partner')}</h3>
           ${m.dinner.map((x) => `<div class="word">${speakBtn(x[0], 'sm')}<div class="w"><b>${esc(x[0])}</b><span class="muted small">${esc(x[1])}</span></div></div>`).join('')}
         </div></details>`;
       }).join('')}</div>`;
+  }
+
+  function renderGuide(id) {
+    const f = findItem(id);
+    if (!f) { guideView = null; return renderLearn(dueKeys().length); }
+    const it = f.item, g = (GUIDES.lessons || {})[it[3]];
+    const done = !!state.siteDone[it[3]];
+    const rows = (list, speakable) => list.map((w) => `<div class="word">${speakable ? speakBtn(w[0].split(' · ')[0], 'sm') : ''}<div class="w"><b>${esc(w[0])}</b><span class="muted small">${esc(w[1])}</span></div></div>`).join('');
+    const steps = (list) => `<ol class="steps">${list.map((x) => `<li>${esc(withPartner(x))}</li>`).join('')}</ol>`;
+    return `<button class="linkbtn" data-act="guide-back">← Back</button>
+      <section class="card stack" style="margin-top:12px">
+        <div class="muted small">${KIND_LABEL[it[0]]} · ${esc(monthName(f.month))} · 🇬🇧 English guide</div>
+        <h3 style="font-size:1.25rem">${esc(it[1])}</h3>
+        <div>${esc(g ? withPartner(g.about) : it[2])}</div>
+        <a class="btn block" href="${esc(siteUrl(it))}" target="_blank" rel="noopener">Open the lesson ↗</a>
+        ${done ? `<button class="btn block ghost" data-act="site-toggle" data-id="${it[3]}">✓ Done · tap to undo</button>`
+               : `<button class="btn block ghost" data-act="site-done" data-id="${it[3]}">Mark as done</button>`}
+        <div class="muted small">The lesson is in Slovak only. Keep this guide open: read a step here, do it there.</div>
+      </section>
+      <h2>Step by step</h2>
+      <section class="card">${steps(g ? g.steps : GUIDES.general)}
+        ${g ? '' : '<div class="muted small">A detailed English guide for this lesson is added when its month comes.</div>'}</section>
+      ${g && g.words ? `<h2>Key words in this lesson</h2><section class="card">${rows(g.words, true)}</section>` : ''}
+      ${g && g.tip ? `<div class="note" style="margin-top:12px">💡 ${esc(withPartner(g.tip))}</div>` : ''}
+      <h2>Exercise instructions</h2>
+      <details class="card" ${g ? '' : 'open'}><summary>Slovak → English (instructions & buttons)</summary><div class="gbody">${rows(GUIDES.glossary || [], false)}</div></details>
+      ${g ? `<details class="card" style="margin-top:10px"><summary>How these lessons work</summary><div class="gbody">${steps(GUIDES.general)}</div></details>` : ''}`;
   }
 
   function renderUnit(u) {
@@ -781,11 +811,13 @@
     const act = t.dataset.act;
     const q = session && session.cur;
     switch (act) {
-      case 'tab': view = t.dataset.tab; unitView = null; render(); window.scrollTo(0, 0); break;
+      case 'tab': view = t.dataset.tab; unitView = null; guideView = null; render(); window.scrollTo(0, 0); break;
       case 'unit': unitView = t.dataset.unit; render(); window.scrollTo(0, 0); break;
       case 'back': unitView = null; render(); break;
       case 'unit-start': { const u = UNITS.find((x) => x.id === t.dataset.unit); session = null; if (u) startUnit(u); break; }
       case 'review': startReview(); break;
+      case 'guide': guideView = t.dataset.id; render(); window.scrollTo(0, 0); break;
+      case 'guide-back': guideView = null; render(); break;
       case 'today-review': startTodayReview(); break;
       case 'today-speak': startSpeak(); break;
       case 'listening': startListening(); break;

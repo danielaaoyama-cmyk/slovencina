@@ -239,3 +239,9 @@ a.btn { text-decoration: none; text-align: center; display: inline-block; }
 .planitem.done .check { background: var(--good); border-color: var(--good); }
 .speak.slow { background: var(--surface-2); color: var(--text); box-shadow: 0 3px 0 var(--border); }
 .speak.slow:not(.sm) { width: 56px; height: 56px; font-size: 1.5rem; border-radius: 16px; margin-left: 10px; }
+
+/* ---------- English lesson guides ---------- */
+ol.steps { margin: 0; padding-left: 22px; }
+ol.steps li { margin-bottom: 8px; }
+.planlink { flex: 1; min-width: 0; background: none; border: 0; padding: 0; text-align: left; display: flex; flex-direction: column; color: inherit; }
+.planitem.done .planlink b { opacity: .55; text-decoration: line-through; }

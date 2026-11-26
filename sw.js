@@ -1,7 +1,7 @@
 // Offline support: always try the network first (so new lessons show up right away),
 // and fall back to the cached copy when offline.
 // Bump VERSION whenever you add a new unit file so phones pick it up.
-const VERSION = 'slovak-v2';
+const VERSION = 'slovak-v3';
 const FILES = [
   './', 'index.html', 'styles.css', 'app.js', 'manifest.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -12,7 +12,7 @@ const FILES = [
   'data/units/10-home-places.js', 'data/units/11-weather.js', 'data/units/12-colours.js',
   'data/units/13-things.js', 'data/units/14-verbs-present.js', 'data/units/15-future-past.js',
   'data/units/16-cases.js', 'data/units/17-feelings.js',
-  'data/units/18-rescue.js', 'data/units/19-christmas.js', 'data/plan.js'
+  'data/units/18-rescue.js', 'data/units/19-christmas.js', 'data/plan.js', 'data/guides.js'
 ];
 
 self.addEventListener('install', (e) => {
